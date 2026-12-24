@@ -1,0 +1,93 @@
+<!DOCTYPE html><html lang="id"><head><base target="_top"><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Karla:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--leaf:#1f4033;--paper:#f3f6f1;--ink:#17211c;--film:#f2b63d;--line:#c9d5cc}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 Karla,sans-serif}
+main{max-width:480px;margin:auto;padding:20px}h1,h2{font-family:Fraunces,serif;line-height:1.15}
+#cover{width:100%;border-radius:200px 200px 8px 8px;display:none}
+label{display:block;margin:12px 0 4px;font-weight:700}
+input,select{width:100%;padding:12px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff}
+button,.btn{display:block;width:100%;margin:12px 0;padding:14px;border:0;border-radius:8px;background:var(--leaf);color:#fff;font:700 16px Karla,sans-serif;text-align:center;cursor:pointer}
+.shutter{width:120px;height:120px;border-radius:50%;margin:20px auto;border:8px solid var(--leaf);background:var(--film);color:var(--ink);display:flex;align-items:center;justify-content:center}
+nav{display:flex;gap:8px}[hidden]{display:none!important}
+#grid{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}#grid img{width:100%;aspect-ratio:1;object-fit:cover}
+#msg{text-align:center;font-weight:700;min-height:24px}#qr{display:flex;justify-content:center;margin:16px}
+</style></head><body><main>
+<img id="cover" alt="Foto pengantin"><h1 id="title">Kamera tamu</h1><p id="sub"></p>
+<nav><button data-t="cam">Kamera</button><button data-t="gal">Album</button><button data-t="adm">Pengantin</button></nav>
+<p id="msg" role="status"></p>
+<section id="cam">
+<label class="btn shutter">Jepret<input id="f1" type="file" accept="image/*" capture="environment" hidden></label>
+<label class="btn">Rekam video<input id="f2" type="file" accept="video/*" capture="environment" hidden></label>
+<label class="btn">Pilih dari galeri<input id="f3" type="file" accept="image/*,video/*" hidden></label>
+</section>
+<section id="gal" hidden><div id="grid"></div><button id="more" hidden>Muat lagi</button><a id="all" class="btn" target="_blank" hidden>Buka di Google Photos (download semua)</a></section>
+<section id="adm" hidden>
+<label>PIN</label><input id="pin" type="password">
+<label>Nama pengantin</label><input id="names" placeholder="Rani & Dimas">
+<label>Tanggal</label><input id="date" type="date">
+<label>Jatah per tamu (0 = bebas)</label><input id="limit" type="number" min="0" value="15">
+<label>Filter foto</label><select id="vintage"><option value="1">Vintage</option><option value="">Biasa</option></select>
+<label>Siapa yang bisa lihat album</label><select id="privacy"><option value="public">Semua tamu</option><option value="private">Hanya pengantin</option></select>
+<label>Album dibuka mulai (kosong = langsung)</label><input id="reveal" type="datetime-local">
+<label>Foto cover</label><input id="cv" type="file" accept="image/*">
+<button id="save">Simpan acara</button>
+<div id="qr"></div><input id="link" readonly aria-label="Link tamu">
+</section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), say=t=>$('msg').textContent=t;
+let guest, ev, next='';
+try{guest=localStorage.getItem('g')}catch(e){}
+if(!guest){guest=Math.random().toString(36).slice(2);try{localStorage.setItem('g',guest)}catch(e){}}
+const run=(fn,...a)=>new Promise((ok,no)=>google.script.run.withSuccessHandler(ok).withFailureHandler(no)[fn](...a));
+const fail=e=>say(e.message);
+function quota(){$('sub').textContent=ev.date+(ev.limit?', sisa '+Math.max(0,ev.limit-ev.used)+' jepretan':', jepret sepuasnya')}
+function load(){run('getEvent',guest).then(e=>{
+  if(!e){say('Acara belum dibuat. Buka tab Pengantin.');return}
+  ev=e;$('title').textContent=e.names;quota();
+  if(e.cover){$('cover').src=e.cover;$('cover').style.display='block'}
+  $('link').value=e.url;$('qr').innerHTML='';new QRCode($('qr'),{text:e.url,width:200,height:200});
+}).catch(fail)}
+const read=f=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(f)});
+async function shrink(file,max,q,vintage){
+  const img=new Image();img.src=await read(file);await img.decode();
+  const s=Math.min(1,max/Math.max(img.width,img.height)),c=document.createElement('canvas');
+  c.width=img.width*s;c.height=img.height*s;const x=c.getContext('2d');x.drawImage(img,0,0,c.width,c.height);
+  if(vintage){const d=x.getImageData(0,0,c.width,c.height),p=d.data;
+    for(let i=0;i<p.length;i+=4){const g=(p[i]+p[i+1]+p[i+2])/3;
+      p[i]=p[i]*.7+g*.3+18;p[i+1]=p[i+1]*.7+g*.3+8;p[i+2]=p[i+2]*.65+g*.25+8}
+    x.putImageData(d,0,0)}
+  return c.toDataURL('image/jpeg',q);
+}
+['f1','f2','f3'].forEach(id=>$(id).onchange=async ev_=>{
+  const f=ev_.target.files[0];ev_.target.value='';if(!f||!ev)return;
+  try{const video=f.type.startsWith('video');
+    if(video&&f.size>25e6)throw new Error('Video maksimal 25 MB, rekam lebih pendek ya');
+    say('Mengunggah…');
+    const url=video?await read(f):await shrink(f,2400,.88,ev.vintage);
+    ev.used=await run('upload',guest,url.split(',')[1],video?f.type:'image/jpeg');
+    quota();say('Tersimpan di album');
+  }catch(e){fail(e)}
+});
+function gallery(reset){
+  if(reset){next='';$('grid').innerHTML=''}say('Memuat…');
+  run('gallery',$('pin').value,next).then(r=>{
+    say(r.msg||(r.items.length||$('grid').children.length?'':'Belum ada foto. Jadi yang pertama!'));
+    (r.items||[]).forEach(m=>{const a=document.createElement('a'),i=new Image();a.href=m.full;a.target='_blank';i.src=m.thumb;i.alt='Foto tamu';a.append(i);$('grid').append(a)});
+    next=r.next||'';$('more').hidden=!next;$('all').hidden=!r.albumUrl;if(r.albumUrl)$('all').href=r.albumUrl;
+  }).catch(fail);
+}
+$('more').onclick=()=>gallery(false);
+document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{
+  ['cam','gal','adm'].forEach(s=>$(s).hidden=s!==b.dataset.t);say('');if(b.dataset.t==='gal')gallery(true)});
+$('save').onclick=async()=>{
+  try{if(!$('names').value||!$('date').value)throw new Error('Isi nama dan tanggal dulu');
+    say('Menyimpan…');const d={};['names','date','limit','vintage','privacy','reveal'].forEach(k=>d[k]=$(k).value);
+    if($('cv').files[0])d.cover=await shrink($('cv').files[0],700,.65);
+    await run('saveEvent',$('pin').value,d);say('Acara tersimpan. QR ada di bawah.');load();
+  }catch(e){fail(e)}
+};
+load();
+</script></body></html>
